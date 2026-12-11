@@ -1,0 +1,23 @@
+[general]
+name=Cut Selected Polygons
+name[hu]=Kijelölt poligonok vágása
+qgisMinimumVersion=3.26
+qgisMaximumVersion=4.99
+supportsQt6=True
+description=Cut the selected polygons of the active layer with a line or polygon layer.
+description[hu]=Kijelölt poligonok vágása vonal- vagy poligonréteggel.
+about=Cuts the selected features (or, without a selection, every feature touched by the cutter) of the active polygon layer with a line or polygon layer. Only features that are actually cut are replaced; the pieces inherit all attributes. Line cutters are fixed, snapped, dissolved and extended first; closed lines also cut out inner rings. The edit is a single undoable step; a preview mode writes the result to a temporary layer instead. Works on QGIS 3 (Qt5) and QGIS 4 (Qt6); the interface is English or Hungarian, following the QGIS language.
+about[hu]=A jelenlegi (aktív) poligon réteg kijelölt elemeit (kijelölés nélkül a vágó réteg által érintett összes elemet) vágja szét egy vonal- vagy poligonréteggel. Csak a ténylegesen elvágott elemek cserélődnek, a darabok minden attribútumot örökölnek. Vonal vágónál geometria-javítás, csattanás, feloldás és vonalhosszabbítás történik; a zárt vonalak belső gyűrűt is kivágnak. A módosítás egy lépésben visszavonható, előnézeti módban az eredmény ideiglenes rétegbe kerül. QGIS 3 (Qt5) és QGIS 4 (Qt6) kompatibilis; a felület a QGIS nyelvétől függően angol vagy magyar.
+version=1.1.0
+author=Danzig
+email=5346511+danzig666@users.noreply.github.com
+experimental=False
+deprecated=False
+tags=cut,split,polygon,vágás,poligon
+tracker=https://github.com/danzig666/qgis-cut-selected-polygons/issues
+repository=https://github.com/danzig666/qgis-cut-selected-polygons
+homepage=https://github.com/danzig666/qgis-cut-selected-polygons
+icon=icons/scissors.svg
+category=Vector
+plugin_id=cut_selected_polygons_hu
+changelog=1.1.0 - QGIS 4 / Qt6 support; English/Hungarian UI; only actually cut features are replaced; crossing/T-junction cutter lines now split; overlapping cutter polygons no longer duplicate pieces; attributes copied from the original feature; pieces outside the original polygons no longer added; cutter reprojected to target CRS; duplicate layer names handled; toolbar removed on unload; invalid target geometries reported; optional sliver filter and "only selected cutter features"; removed the field-check (szerk_ov) warning and the hrsz filter setting.
