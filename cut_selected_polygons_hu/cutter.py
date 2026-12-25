@@ -24,6 +24,7 @@ from .compat import GEOM_LINE, GEOM_POLYGON, GEOMCHECK_NONE
 from .i18n import tr
 
 MARKER_FIELD = "__cut_src_fid"
+PART_FIELD = "__cut_src_part"
 
 
 class CutError(Exception):
@@ -60,12 +61,12 @@ def _qvariant_longlong():
         return QVariant.LongLong
 
 
-def _make_marker_field():
+def _make_marker_field(name=MARKER_FIELD):
     t = _qvariant_longlong()
     try:
-        return QgsField(MARKER_FIELD, t)
+        return QgsField(name, t)
     except TypeError:  # older QGIS 3: QgsField only accepts QVariant.Type
-        return QgsField(MARKER_FIELD, QVariant.LongLong)
+        return QgsField(name, QVariant.LongLong)
 
 
 class PolygonCutter:
@@ -146,10 +147,10 @@ class PolygonCutter:
         return sorted(ids)
 
     def _source_copy(self, fids):
-        """Memory layer with the candidate polygons (single part) + marker field holding the original fid."""
+        """Memory layer with the candidate polygons (single part) + marker fields holding the original fid and part number."""
         wkb = QgsWkbTypes.singleType(self.target.wkbType())
         mem = QgsMemoryProviderUtils.createMemoryLayer("cut_src", QgsFields(), wkb, self.target.crs())
-        mem.dataProvider().addAttributes([_make_marker_field()])
+        mem.dataProvider().addAttributes([_make_marker_field(), _make_marker_field(PART_FIELD)])
         mem.updateFields()
         invalid = []
         feats = []
@@ -160,10 +161,10 @@ class PolygonCutter:
             if not g.isGeosValid():
                 invalid.append(f.id())
                 continue
-            for part in g.asGeometryCollection() if g.isMultipart() else [g]:
+            for n, part in enumerate(g.asGeometryCollection() if g.isMultipart() else [g]):
                 nf = QgsFeature(mem.fields())
                 nf.setGeometry(part)
-                nf.setAttributes([f.id()])
+                nf.setAttributes([f.id(), n])
                 feats.append(nf)
         if invalid:
             shown = ", ".join(str(i) for i in invalid[:20]) + (" ..." if len(invalid) > 20 else "")
@@ -245,9 +246,10 @@ class PolygonCutter:
 
     def _collect(self, out, result):
         idx = out.fields().indexFromName(MARKER_FIELD)
-        if idx < 0:  # should never happen
+        part_idx = out.fields().indexFromName(PART_FIELD)
+        if idx < 0 or part_idx < 0:  # should never happen
             raise CutError("internal error: marker field lost")
-        pieces = OrderedDict((fid, []) for fid in result.candidate_ids)
+        pieces = OrderedDict((fid, {}) for fid in result.candidate_ids)  # fid -> {part number: geometries}
         for f in out.getFeatures():
             src_fid = f.attribute(idx)
             # pieces outside the original polygons (from the cutter) have no marker
@@ -259,19 +261,18 @@ class PolygonCutter:
             g = f.geometry()
             if g.isNull() or g.isEmpty() or QgsWkbTypes.geometryType(g.wkbType()) != GEOM_POLYGON:
                 continue
-            if g.area() <= self.params.min_area:
-                result.dropped_slivers += 1
-                continue
-            pieces[src_fid].append(g)
+            pieces[src_fid].setdefault(int(f.attribute(part_idx)), []).append(g)
 
-        originals = {f.id(): f.geometry() for f in self.target.getFeatures(
-            QgsFeatureRequest().setFilterFids(result.candidate_ids).setNoAttributes())}
-        for fid, geoms in pieces.items():
-            orig = originals.get(fid)
-            if not geoms or orig is None:
-                continue
-            n_parts = len(orig.asGeometryCollection()) if orig.isMultipart() else 1
-            if len(geoms) <= n_parts:
+        for fid, parts in pieces.items():
+            geoms, cut = [], False
+            for part in parts.values():
+                kept = part
+                if len(part) > 1:  # an uncut part is not a sliver, however small it is
+                    kept = [g for g in part if g.area() > self.params.min_area]
+                    result.dropped_slivers += len(part) - len(kept)
+                cut = cut or len(kept) > 1
+                geoms.extend(kept)
+            if not cut:
                 continue  # not cut -> leave the original feature untouched
             result.changed_ids.append(fid)
             result.pieces[fid] = geoms
@@ -301,8 +302,9 @@ class PolygonCutter:
         dp = layer.dataProvider()
         pk_idx = [i for i in dp.pkAttributeIndexes() if 0 <= i < layer.fields().count()]
         # gpkg 'fid' is not always reported as pk -> treat it the same way
+        # (anywhere else 'fid' is an ordinary attribute, its values must be kept)
         fid_idx = layer.fields().indexFromName("fid")
-        if fid_idx >= 0 and fid_idx not in pk_idx:
+        if fid_idx >= 0 and not pk_idx and dp.storageType() == "GPKG":
             pk_idx.append(fid_idx)
 
         def clause(i):

@@ -311,6 +311,69 @@ def test_gpkg_target_commit():
 
 
 @test
+def test_ordinary_fid_field_is_kept():
+    """'fid' is a key in a GeoPackage only; elsewhere (or beside another key) it is user data."""
+    def layer(kind):
+        mem = QgsVectorLayer("MultiPolygon?crs=EPSG:23700&field=fid:string(20)&field=n:string(20)", "mem", "memory")
+        f = QgsFeature(mem.fields())
+        f.setGeometry(sq(0, 0))
+        f.setAttributes(["A-77", "x"])
+        mem.dataProvider().addFeatures([f])
+        if kind != "memory":
+            opts = QgsVectorFileWriter.SaveVectorOptions()
+            opts.driverName = "GPKG" if kind == "gpkg" else "ESRI Shapefile"
+            if kind == "gpkg":
+                opts.layerOptions = ["FID=ogc_id"]
+            path = os.path.join(TMP, "ordinary_fid." + kind)
+            QgsVectorFileWriter.writeAsVectorFormatV3(mem, path, QgsProject.instance().transformContext(), opts)
+            mem = QgsVectorLayer(path, kind, "ogr")
+            check(mem.isValid() and "fid" in mem.fields().names(), f"{kind}: test layer")
+        QgsProject.instance().addMapLayer(mem)
+        return mem
+
+    for kind in ("memory", "shp", "gpkg"):
+        t = layer(kind)
+        c = make_layer("line", QgsWkbTypes.LineString, [line((50, -10), (50, 110))])
+        cutter = PolygonCutter(t, c, CutParams())
+        cutter.apply(cutter.run(None))
+        check(t.commitChanges(), f"{kind}: commit failed: {t.commitErrors()}")
+        got = [(f["fid"], f["n"]) for f in t.getFeatures()]
+        check(got == [("A-77", "x")] * 2, f"{kind}: {got}")
+
+
+@test
+def test_small_uncut_part_is_not_a_sliver():
+    """min_area applies to the pieces of a cut, not to the untouched parts of a multipart feature."""
+    def target():
+        t = QgsVectorLayer("MultiPolygon?crs=EPSG:23700&field=n:string", "t", "memory")
+        f = QgsFeature(t.fields())
+        f.setGeometry(QgsGeometry.collectGeometry([sq(0, 0), sq(200, 0, 1)]))
+        f.setAttributes(["x"])
+        t.dataProvider().addFeatures([f])
+        QgsProject.instance().addMapLayer(t)
+        return t
+
+    for lines, pieces in (([line((50, -10), (50, 110))], 3),
+                          ([line((50, -10), (50, 110)), line((-10, 50), (110, 50))], 5)):
+        t = target()
+        a0 = total_area(t)
+        cutter = PolygonCutter(t, make_layer("line", QgsWkbTypes.LineString, lines), CutParams(min_area=5))
+        res = cutter.run(None)
+        cutter.apply(res)
+        check(t.featureCount() == pieces, f"{t.featureCount()} pieces, expected {pieces}")
+        check(abs(total_area(t) - a0) < 1e-6, f"area {a0} -> {total_area(t)}")
+        check(res.dropped_slivers == 0, "nothing was dropped")
+        t.rollBack()
+    # a real sliver is still dropped, and a feature that only loses a sliver stays untouched
+    t = target()
+    c = make_layer("line", QgsWkbTypes.LineString, [line((50, -10), (50, 110)), line((99.99, -10), (99.99, 110))])
+    res = PolygonCutter(t, c, CutParams(min_area=5)).run(None)
+    check((res.dropped_slivers, res.piece_count) == (1, 3), f"{res.dropped_slivers} / {res.piece_count}")
+    c = make_layer("line", QgsWkbTypes.LineString, [line((99.99, -10), (99.99, 110))])
+    check(PolygonCutter(t, c, CutParams(min_area=5)).run(None).changed_ids == [], "only a sliver: untouched")
+
+
+@test
 def test_preview_layer():
     t = make_target()
     c = make_layer("lines", QgsWkbTypes.LineString, line_cutters())
